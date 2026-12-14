@@ -33,6 +33,17 @@ export function problemasDoAmbiente(
     );
   }
 
+  // Meio Google é pior que nenhum: com só uma das duas variáveis o provedor
+  // não é registrado (lib/provedores-sociais.ts), o botão desaparece do site
+  // e ninguém descobre por quê. Sem as duas, o login por e-mail segue normal.
+  const semGoogleId = falta("GOOGLE_CLIENT_ID");
+  const semGoogleSecret = falta("GOOGLE_CLIENT_SECRET");
+  if (semGoogleId !== semGoogleSecret) {
+    problemas.push(
+      "GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET precisam ser definidas juntas (ou nenhuma, para desligar o login com o Google).",
+    );
+  }
+
   const url = env.NEXT_PUBLIC_SERVER_URL ?? "";
   if (!url) {
     problemas.push("NEXT_PUBLIC_SERVER_URL não definida.");

@@ -12,6 +12,7 @@ import { apagarFotoDePerfil } from "./foto-de-perfil.ts";
 import { apagarMidiasPrivadasDaConta } from "./limpeza-de-midia.ts";
 import { consumir, MENSAGEM_DE_LIMITE, REGRAS } from "./limite-de-taxa.ts";
 import { mascararEmail, registrarErro } from "./observabilidade.ts";
+import { googleConfigurado } from "./provedores-sociais.ts";
 import {
   enviarEmail,
   moldeDeEmail,
@@ -65,10 +66,11 @@ function criarAuth() {
 
   // Login com Google é opcional: sem as credenciais, o provedor simplesmente
   // não é registrado (diferente de AUTH_SECRET, nenhuma instância exige isto
-  // para subir).
+  // para subir). O formulário usa o mesmo critério (lib/provedores-sociais.ts)
+  // para mostrar ou esconder o botão.
+  const comGoogle = googleConfigurado();
   const googleClientId = process.env.GOOGLE_CLIENT_ID;
   const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET;
-  const googleConfigurado = Boolean(googleClientId && googleClientSecret);
 
   // CAPTCHA do cadastro: também opcional (ver lib/captcha.ts).
   const chavesCaptcha = chavesDoCaptcha();
@@ -92,7 +94,7 @@ function criarAuth() {
     // mesmo endereço quando a conta local já tem `emailVerified: true`
     // (garantido por `requireEmailVerification` acima) — sem isso, não há
     // configuração extra de `account.accountLinking` a fazer.
-    ...(googleConfigurado && {
+    ...(comGoogle && {
       socialProviders: {
         google: {
           clientId: googleClientId!,

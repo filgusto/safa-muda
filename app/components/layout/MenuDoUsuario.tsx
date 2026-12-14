@@ -21,6 +21,10 @@ import { AceiteDosTermos } from "@/components/auth/AceiteDosTermos.tsx";
 import { MENSAGEM_DO_CAPTCHA, useCaptcha } from "@/components/auth/Captcha.tsx";
 import { AvatarDoUsuario } from "@/components/auth/AvatarDoUsuario.tsx";
 import { GoogleIcon } from "@/components/auth/AuthForm.tsx";
+import {
+  useEntradaComGoogle,
+  useLoginComGoogle,
+} from "@/components/auth/use-login-com-google.ts";
 import { VERSAO_DOS_TERMOS } from "@/lib/termos.ts";
 import {
   Popover,
@@ -258,20 +262,15 @@ function PainelDeEntrada({
   const router = useRouter();
   const pathname = usePathname();
   const { modo, aguardandoCodigoPara, recuperandoEmail } = etapa;
-  const [entrandoComGoogle, setEntrandoComGoogle] = useState(false);
+  // Só aparece com o Google configurado no servidor, e sempre libera o botão
+  // se o redirecionamento não vier — ver use-login-com-google.ts.
+  const google = useLoginComGoogle();
+  const googleEntrada = useEntradaComGoogle({
+    callbackURL: pathname,
+    newUserCallbackURL: "/conta",
+    errorCallbackURL: "/entrar?erro=google",
+  });
 
-  async function entrarComGoogle() {
-    setEntrandoComGoogle(true);
-    // Redireciona a página inteira para o Google e de volta — o estado do
-    // menu não sobrevive a isso, por isso não há tratamento de erro aqui:
-    // uma falha volta por /entrar?erro=google, que já mostra o aviso.
-    await signIn.social({
-      provider: "google",
-      callbackURL: pathname,
-      newUserCallbackURL: "/conta",
-      errorCallbackURL: "/entrar?erro=google",
-    });
-  }
   // Entrar ou sair de uma etapa de código começa (ou descarta) o que foi
   // digitado nela.
   const setAguardandoCodigoPara = (email: string | null) =>
@@ -604,25 +603,38 @@ function PainelDeEntrada({
         )}
       </form>
 
-      <div className="flex items-center gap-3 text-[0.65rem] uppercase tracking-widest text-muted-foreground">
-        <div className="h-px flex-1 bg-border" />
-        ou
-        <div className="h-px flex-1 bg-border" />
-      </div>
+      {google.configurado && (
+        <>
+          <div className="flex items-center gap-3 text-[0.65rem] uppercase tracking-widest text-muted-foreground">
+            <div className="h-px flex-1 bg-border" />
+            ou
+            <div className="h-px flex-1 bg-border" />
+          </div>
 
-      <button
-        type="button"
-        onClick={entrarComGoogle}
-        disabled={entrandoComGoogle}
-        className="inline-flex w-full items-center justify-center gap-2 rounded-md border border-border bg-transparent px-4 py-1.5 text-sm font-medium text-foreground transition-colors duration-240 hover:bg-muted disabled:pointer-events-none disabled:opacity-50"
-      >
-        {entrandoComGoogle ? (
-          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-        ) : (
-          <GoogleIcon />
-        )}
-        Entrar com o Google
-      </button>
+          <button
+            type="button"
+            onClick={googleEntrada.entrarComGoogle}
+            disabled={googleEntrada.entrandoComGoogle}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-md border border-border bg-transparent px-4 py-1.5 text-sm font-medium text-foreground transition-colors duration-240 hover:bg-muted disabled:pointer-events-none disabled:opacity-50"
+          >
+            {googleEntrada.entrandoComGoogle ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <GoogleIcon />
+            )}
+            Entrar com o Google
+          </button>
+
+          {googleEntrada.erro && (
+            <p
+              role="alert"
+              className="rounded-md border-l-4 border-red-500/30 bg-red-500/5 px-3 py-2 text-xs text-red-900 dark:text-red-200"
+            >
+              {googleEntrada.erro}
+            </p>
+          )}
+        </>
+      )}
     </div>
   );
 }

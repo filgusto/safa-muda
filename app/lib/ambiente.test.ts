@@ -88,4 +88,30 @@ describe("problemasDoAmbiente", () => {
     void TURNSTILE_SECRET_KEY;
     expect(problemasDoAmbiente(semCaptcha).join()).toMatch(/obrigatórias/);
   });
+
+  it("aceita o Google definido ou desligado por inteiro", () => {
+    // Desligado (o padrão): o botão some e o login por e-mail segue.
+    expect(problemasDoAmbiente(completo)).toEqual([]);
+    const comGoogle = {
+      ...completo,
+      GOOGLE_CLIENT_ID: "id.apps.googleusercontent.com",
+      GOOGLE_CLIENT_SECRET: "segredo",
+    };
+    expect(problemasDoAmbiente(comGoogle)).toEqual([]);
+  });
+
+  it("recusa meio Google configurado", () => {
+    expect(
+      problemasDoAmbiente({
+        ...completo,
+        GOOGLE_CLIENT_ID: "id.apps.googleusercontent.com",
+      }).join(),
+    ).toMatch(/GOOGLE_CLIENT_SECRET/);
+    expect(
+      problemasDoAmbiente({
+        ...completo,
+        GOOGLE_CLIENT_SECRET: "segredo",
+      }).join(),
+    ).toMatch(/GOOGLE_CLIENT_ID/);
+  });
 });

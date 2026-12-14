@@ -9,6 +9,11 @@ import { signIn, signUp, emailOtp, mensagemDeErro } from "@/lib/auth-client.ts";
 import { VERSAO_DOS_TERMOS } from "@/lib/termos.ts";
 import { AceiteDosTermos } from "./AceiteDosTermos.tsx";
 import { MENSAGEM_DO_CAPTCHA, useCaptcha } from "./Captcha.tsx";
+import {
+  MENSAGEM_DO_GOOGLE,
+  useEntradaComGoogle,
+  useLoginComGoogle,
+} from "./use-login-com-google.ts";
 
 type Modo = "entrar" | "cadastro";
 
@@ -35,13 +40,21 @@ export function AuthForm({ modo }: { modo: Modo }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [erro, setErro] = useState<string | null>(
-    searchParams.get("erro") === "google"
-      ? "Não foi possível entrar com o Google. Tente de novo."
-      : null,
+    searchParams.get("erro") === "google" ? MENSAGEM_DO_GOOGLE : null,
   );
   const [errosDeCampo, setErrosDeCampo] = useState<Record<string, string>>({});
   const [enviando, setEnviando] = useState(false);
-  const [entrandoComGoogle, setEntrandoComGoogle] = useState(false);
+  // Só aparece com as credenciais no servidor: sem elas o Better Auth não
+  // registra o provedor e o clique voltava 404 com o botão girando para sempre.
+  const google = useLoginComGoogle();
+  const googleEntrada = useEntradaComGoogle({
+    // Cadastro novo via Google não passa pelo formulário de termos: o botão
+    // manda para /conta, que já mostra o aviso de aceite pendente
+    // (LinhaDosTermos, em PerfilOpcional.tsx) para quem ainda não aceitou.
+    callbackURL: destinoSeguro(searchParams.get("destino")),
+    newUserCallbackURL: "/conta",
+    errorCallbackURL: "/entrar?erro=google",
+  });
   // Só usado no cadastro: a sessão não abre mais no signUp (ver
   // emailAndPassword.autoSignIn em lib/auth.ts), então essa é a segunda
   // etapa, com o código que chegou por e-mail.
@@ -55,20 +68,6 @@ export function AuthForm({ modo }: { modo: Modo }) {
   function entrarEIr() {
     router.push(destinoSeguro(searchParams.get("destino")));
     router.refresh();
-  }
-
-  async function handleGoogle() {
-    setErro(null);
-    setEntrandoComGoogle(true);
-    // Cadastro novo via Google não passa pelo formulário de termos: o botão
-    // manda para /conta, que já mostra o aviso de aceite pendente
-    // (LinhaDosTermos, em PerfilOpcional.tsx) para quem ainda não aceitou.
-    await signIn.social({
-      provider: "google",
-      callbackURL: destinoSeguro(searchParams.get("destino")),
-      newUserCallbackURL: "/conta",
-      errorCallbackURL: "/entrar?erro=google",
-    });
   }
 
   async function handleSubmit(evento: React.FormEvent<HTMLFormElement>) {
@@ -159,27 +158,40 @@ export function AuthForm({ modo }: { modo: Modo }) {
 
   return (
     <div className="space-y-5">
-      <button
-        type="button"
-        onClick={handleGoogle}
-        disabled={entrandoComGoogle}
-        className="inline-flex w-full items-center justify-center gap-2 rounded-md border border-border bg-transparent px-8 py-2.5 text-sm font-medium text-foreground transition-colors duration-240 hover:bg-muted active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50"
-      >
-        {entrandoComGoogle ? (
-          <Loader2 size={16} className="animate-spin" />
-        ) : (
-          <GoogleIcon />
-        )}
-        {modo === "cadastro"
-          ? "Criar conta com o Google"
-          : "Entrar com o Google"}
-      </button>
+      {google.configurado && (
+        <>
+          <button
+            type="button"
+            onClick={googleEntrada.entrarComGoogle}
+            disabled={googleEntrada.entrandoComGoogle}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-md border border-border bg-transparent px-8 py-2.5 text-sm font-medium text-foreground transition-colors duration-240 hover:bg-muted active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50"
+          >
+            {googleEntrada.entrandoComGoogle ? (
+              <Loader2 size={16} className="animate-spin" />
+            ) : (
+              <GoogleIcon />
+            )}
+            {modo === "cadastro"
+              ? "Criar conta com o Google"
+              : "Entrar com o Google"}
+          </button>
 
-      <div className="flex items-center gap-3 text-xs uppercase tracking-widest text-muted-foreground">
-        <div className="h-px flex-1 bg-border" />
-        ou
-        <div className="h-px flex-1 bg-border" />
-      </div>
+          {googleEntrada.erro && (
+            <p
+              role="alert"
+              className="rounded-lg border-l-4 border-red-500/30 bg-red-500/5 p-3 text-sm text-red-900 dark:text-red-200"
+            >
+              {googleEntrada.erro}
+            </p>
+          )}
+
+          <div className="flex items-center gap-3 text-xs uppercase tracking-widest text-muted-foreground">
+            <div className="h-px flex-1 bg-border" />
+            ou
+            <div className="h-px flex-1 bg-border" />
+          </div>
+        </>
+      )}
 
       <form onSubmit={handleSubmit} noValidate className="space-y-5">
         {modo === "cadastro" && (
