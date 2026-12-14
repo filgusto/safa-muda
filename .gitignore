@@ -1,5 +1,7 @@
 .env
 .env.prod
+# Cloudflare tunnel local (UUID + credenciais — nunca versionar)
+.cloudflared/
 .claude
 # Guia pessoal de teste local — não versionado
 docs/TESTE-LOCAL.md

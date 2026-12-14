@@ -1,20 +1,23 @@
 # Production Docker Compose — App Platform
 # Usage: docker compose -f docker-compose.prod.yml up -d --build
 #
-# Prerequisites:
-#   1. Traefik must be running: docker compose -f docker-compose.traefik.yml up -d
-#   2. .env.prod filled in (copy from .env.prod.example)
+# Reverse proxy: Cloudflare named tunnel (see /home/filgusto/.opencode/plan).
+#   Cloudflare edge (TLS) -> named tunnel -> cloudflared (safa-muda-net)
+#     www.safamuda.com.br -> nginx:80 -> web:3000
+#     s3.safamuda.com.br  -> garage:3900  (browser direct upload)
 #
-# Required env vars: POSTGRES_PASSWORD, AUTH_SECRET, NEXT_PUBLIC_SERVER_URL,
-#                    GARAGE_RPC_SECRET, GARAGE_ADMIN_TOKEN, GARAGE_APP_KEY_ID,
-#                    GARAGE_APP_SECRET_KEY, TRAEFIK_DOMAIN, S3_PUBLIC_DOMAIN
+# Traefik was removed. Ports 80/443 are NOT opened on the host (the tunnel is an
+# outbound connection). Prerequisites:
+#   1. cloudflared named tunnel "safa-muda" created (uuid in .cloudflared/)
+#   2. .cloudflared/config.yml ingress rules point at nginx:80 and garage:3900
+#   3. .env.prod filled in (copy from .env.prod.example)
 
 services:
 
   # ── Garage (armazenamento de objetos S3-compatível) ────────────────────────────
-  # Substituiu o MinIO — ver docs/adr/0003-garage-no-lugar-do-minio.md.
   # `--single-node` monta sozinho o layout de um nó; bucket, chave e CORS ficam
-  # com o garage-init abaixo.
+  # com o garage-init abaixo. Sem console web: use o CLI, por exemplo
+  #   docker compose exec garage /garage bucket info safa-muda-media
   garage:
     image: dxflrs/garage:v2.3.0
     restart: always
@@ -27,7 +30,6 @@ services:
       - safa-muda-garage-data:/var/lib/garage
     networks:
       - safa-muda-net
-      - traefik-net    # necessário para o router de upload abaixo
     healthcheck:
       # A imagem não tem shell nem curl; o próprio binário serve de sonda.
       test: ["CMD", "/garage", "status"]
@@ -35,21 +37,6 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
-    labels:
-      # O upload é feito pelo navegador direto no Garage, via URL pré-assinada.
-      # Isso exige um host público, porque a assinatura SigV4 cobre o cabeçalho
-      # Host — não dá para assinar com `garage:3900` e proxiar depois.
-      # Aponte S3_PUBLIC_DOMAIN (ex.: s3.seudominio.org) para este servidor.
-      # Só a API S3 (3900) é roteada; RPC (3901) e administração (3903) ficam
-      # fora do Traefik.
-      - "traefik.enable=true"
-      - "traefik.docker.network=traefik-net"
-      - "traefik.http.routers.safa-muda-s3.rule=Host(`${S3_PUBLIC_DOMAIN:?defina S3_PUBLIC_DOMAIN no .env.prod}`)"
-      - "traefik.http.routers.safa-muda-s3.entrypoints=websecure"
-      - "traefik.http.routers.safa-muda-s3.tls=true"
-      - "traefik.http.routers.safa-muda-s3.tls.certresolver=letsencrypt"
-      - "traefik.http.routers.safa-muda-s3.service=safa-muda-s3"
-      - "traefik.http.services.safa-muda-s3.loadbalancer.server.port=3900"
     deploy:
       resources:
         limits:
@@ -181,7 +168,6 @@ services:
         condition: service_completed_successfully
     networks:
       - safa-muda-net
-      - traefik-net    # joins the shared Traefik network for routing
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health || exit 1"]
       interval: 30s
@@ -197,47 +183,58 @@ services:
       options:
         max-size: "20m"
         max-file: "5"
-    labels:
-      # ── Tell Traefik to route this container ──────────────────────────────
-      - "traefik.enable=true"
-      - "traefik.docker.network=traefik-net"
 
-      # ── Main app router (HTTPS) ───────────────────────────────────────────
-      - "traefik.http.routers.app.rule=Host(`${TRAEFIK_DOMAIN:?defina TRAEFIK_DOMAIN no .env.prod}`)"
-      - "traefik.http.routers.app.entrypoints=websecure"
-      - "traefik.http.routers.app.tls=true"
-      - "traefik.http.routers.app.tls.certresolver=letsencrypt"
-      - "traefik.http.services.app.loadbalancer.server.port=3000"
-      # Health check so Traefik only routes to a healthy container
-      - "traefik.http.services.app.loadbalancer.healthcheck.path=/api/health"
-      - "traefik.http.services.app.loadbalancer.healthcheck.interval=30s"
+  # ── Nginx — app-facing proxy behind the Cloudflare Tunnel ──────────────────────
+  # Cloudflare → nginx:80 (plain HTTP) → web:3000. nginx terminate nada; o TLS
+  # é da edge da Cloudflare. A CSP `connect-src` é renderizada com envsubst para
+  # liberar o POST direto do navegador a https://${S3_PUBLIC_DOMAIN} (upload).
+  nginx:
+    image: nginx:1.27-alpine
+    restart: always
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      web:
+        condition: service_healthy
+    networks:
+      - safa-muda-net
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:80/api/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
-      # ── Security headers middleware ────────────────────────────────────────
-      # HSTS sem `preload`: a lista de preload dos navegadores vale para o
-      # domínio inteiro e leva meses para desfazer. Entrar nela é decisão de
-      # quem é dono do domínio-raiz, tomada à parte (hstspreload.org).
-      # `includeSubdomains` só cobre subdomínios de TRAEFIK_DOMAIN.
-      - "traefik.http.middlewares.app-headers.headers.stsSeconds=31536000"
-      - "traefik.http.middlewares.app-headers.headers.stsIncludeSubdomains=true"
-      - "traefik.http.middlewares.app-headers.headers.forceSTSHeader=true"
-      - "traefik.http.middlewares.app-headers.headers.contentTypeNosniff=true"
-      - "traefik.http.middlewares.app-headers.headers.customFrameOptionsValue=SAMEORIGIN"
-      - "traefik.http.middlewares.app-headers.headers.referrerPolicy=strict-origin-when-cross-origin"
-      - "traefik.http.middlewares.app-headers.headers.permissionsPolicy=camera=(), microphone=(), geolocation=()"
-      - "traefik.http.middlewares.app-headers.headers.customResponseHeaders.X-Permitted-Cross-Domain-Policies=none"
-      # script-src sem 'unsafe-eval': o bundle de produção do Next não usa
-      # eval (só o `next dev` precisa, e a política dele fica em
-      # app/next.config.mjs). Se alguma dependência nova passar a exigir, o
-      # navegador acusa "EvalError"/"unsafe-eval" no console.
-      # challenges.cloudflare.com (script-src e frame-src): desafio anti-robô
-      # do cadastro, quando TURNSTILE_* estão definidas (app/lib/captcha.ts).
-      # img-src: além do próprio site, os tiles do mapa de fundo
-      # (lib/tiles.ts), a prévia de importação do Wikimedia Commons
-      # (components/catalogo/LinkDoWikimedia.tsx) e, se configurado, o provedor
-      # de satélite (SATELLITE_TILE_ORIGIN). Mantenha em sincronia com
-      # app/next.config.mjs, que aplica a mesma política em desenvolvimento.
-      - "traefik.http.middlewares.app-headers.headers.contentSecurityPolicy=default-src 'self'; script-src 'self' 'unsafe-inline' blob: https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org https://upload.wikimedia.org ${SATELLITE_TILE_ORIGIN:-}; font-src 'self' data:; connect-src 'self' https://${S3_PUBLIC_DOMAIN:?defina S3_PUBLIC_DOMAIN no .env.prod}; worker-src blob:; frame-ancestors 'self'; base-uri 'self'; form-action 'self';"
-      - "traefik.http.routers.app.middlewares=app-headers"
+  # ── Cloudflare Tunnel (cloudflared) — named tunnel "safa-muda" ─────────────────
+  # Fala HTTP plano com nginx:80 e garage:3900 por safa-muda-net. As regras de
+  # ingress e o UUID do tunnel ficam em .cloudflared/config.yml (gitignored).
+  cloudflared:
+    image: cloudflare/cloudflared:2026.11.0
+    restart: unless-stopped
+    # A imagem roda como uid 65532 por padrão, mas o dir ~/.cloudflared de origem
+    # é 700 e o credencial do tunnel é 400 — um processo não-root não conseguiria
+    # lê-los. Como root no contêiner (equivalente ao que o Docker já faz) lê sem
+    # precisar afrouxar as permissões no host.
+    user: "0:0"
+    command: ["tunnel", "--config", "/etc/cloudflared/config.yml", "run"]
+    volumes:
+      # config.yml + <tunnel-id>.json + cert.pem vivem juntos aqui.
+      - ./.cloudflared:/etc/cloudflared:ro
+    networks:
+      - safa-muda-net
+    depends_on:
+      nginx:
+        condition: service_healthy
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 # ── Named volumes ─────────────────────────────────────────────────────────────
 volumes:
@@ -251,6 +248,3 @@ networks:
   safa-muda-net:
     driver: bridge
     name: safa-muda-net   # nome fixo: o backup-db.sh entra nesta rede
-  traefik-net:
-    external: true   # created and managed by docker-compose.traefik.yml
-    name: traefik-net
