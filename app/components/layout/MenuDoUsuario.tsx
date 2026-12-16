@@ -267,7 +267,7 @@ function PainelDeEntrada({
   const google = useLoginComGoogle();
   const googleEntrada = useEntradaComGoogle({
     callbackURL: pathname,
-    newUserCallbackURL: "/conta",
+    newUserCallbackURL: "/conta?boas-vindas=1",
     errorCallbackURL: "/entrar?erro=google",
   });
 

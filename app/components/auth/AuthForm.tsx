@@ -52,7 +52,7 @@ export function AuthForm({ modo }: { modo: Modo }) {
     // manda para /conta, que já mostra o aviso de aceite pendente
     // (LinhaDosTermos, em PerfilOpcional.tsx) para quem ainda não aceitou.
     callbackURL: destinoSeguro(searchParams.get("destino")),
-    newUserCallbackURL: "/conta",
+    newUserCallbackURL: "/conta?boas-vindas=1",
     errorCallbackURL: "/entrar?erro=google",
   });
   // Só usado no cadastro: a sessão não abre mais no signUp (ver
