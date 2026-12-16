@@ -146,12 +146,21 @@ export function AuthForm({ modo }: { modo: Modo }) {
     entrarEIr();
   }
 
+  // Código confirmado = primeira entrada da conta (cadastro novo, ou conta que
+  // nunca tinha confirmado o e-mail). Vai para "Minha conta" com o banner de
+  // boas-vindas, como o cadastro via Google (newUserCallbackURL acima), em vez
+  // do `destino` — quem tem conta e entra de novo não passa por aqui.
+  function entrarNaContaPelaPrimeiraVez() {
+    router.push("/conta?boas-vindas=1");
+    router.refresh();
+  }
+
   if (aguardandoCodigoPara) {
     return (
       <EtapaDeCodigo
         email={aguardandoCodigoPara}
         voltar={() => setAguardandoCodigoPara(null)}
-        concluir={entrarEIr}
+        concluir={entrarNaContaPelaPrimeiraVez}
       />
     );
   }
