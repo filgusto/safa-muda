@@ -177,9 +177,12 @@ function criarAuth() {
         },
       },
       additionalFields: {
-        // Versão dos termos aceita no cadastro. `required` faz o servidor
-        // recusar cadastro sem ela; o hook abaixo confere que é a vigente.
-        termosVersao: { type: "string", required: true, input: true },
+        // Versão dos termos aceita no cadastro. NÃO pode ser `required`: o
+        // Better Auth valida campos obrigatórios também no cadastro via
+        // Google, que nunca os envia, e recusava toda conta nova com
+        // "termosVersao is required" (volta a /entrar?erro=google, sem log).
+        // A exigência no cadastro por e-mail está no hook `before` abaixo.
+        termosVersao: { type: "string", required: false, input: true },
         // Definido só pelo servidor (hook abaixo); sem esta declaração o
         // Better Auth descartaria o valor ao gravar o usuário.
         termosAceitosEm: { type: "date", required: false, input: false },
@@ -273,6 +276,18 @@ function criarAuth() {
     // também impede usar o site para encher a caixa de alguém.
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
+        // O cadastro por e-mail exige o aceite da versão vigente dos termos
+        // (o campo não é `required` no schema, para não barrar o Google).
+        if (ctx.path === "/sign-up/email") {
+          const aceite = (ctx.body as { termosVersao?: unknown } | undefined)
+            ?.termosVersao;
+          if (aceite !== VERSAO_DOS_TERMOS) {
+            throw new APIError("BAD_REQUEST", {
+              message: "É preciso aceitar os Termos e a Política.",
+              code: "TERMS_NOT_ACCEPTED",
+            });
+          }
+        }
         if (!ROTAS_QUE_ENVIAM_CODIGO.has(ctx.path)) return;
         const corpo = ctx.body as
           { email?: unknown; newEmail?: unknown } | undefined;
