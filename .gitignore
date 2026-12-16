@@ -26,3 +26,6 @@ _references/
 
 # Cache do Vitest quando rodado da raiz
 node_modules/
+
+# Config local do clone prod→dev (host de produção): nunca versionar
+scripts/clone-prod.env
